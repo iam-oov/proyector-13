@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'apps.dart';
+import 'camera.dart';
 import 'dollar.dart';
 import 'identity.dart';
 import 'state.dart';
@@ -141,9 +142,10 @@ class HomeBackdrop extends StatelessWidget {
 /// del sistema, el último envío y la conexión. Todo cabe en la pantalla: nada
 /// empuja nada hacia abajo.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.state});
+  const HomeScreen({super.key, required this.state, this.camera});
 
   final ReceiverState state;
+  final CameraController? camera;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -179,7 +181,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _lifecycle;
     // De regreso (las apps ya estaban en memoria): el foco va a la primera.
-    if (_apps.isNotEmpty) {
+    if (_apps.isNotEmpty || widget.state.cameras.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _firstApp.requestFocus(),
       );
@@ -285,7 +287,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 14),
                   Expanded(child: _hero(state)),
                   const SizedBox(height: 14),
-                  _appsRow(text),
+                  _appsRow(text, state),
                   const SizedBox(height: 10),
                   _bottomRow(state),
                 ],
@@ -348,8 +350,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Una sola fila de apps; si no caben, se desplaza a lo ancho con el control
   /// (el foco lleva el scroll) y la última se ve cortada en la orilla.
-  Widget _appsRow(TextTheme text) {
-    if (_apps.isEmpty) {
+  Widget _appsRow(TextTheme text, ReceiverState state) {
+    final cameras = widget.camera == null ? const <IpCamera>[] : state.cameras;
+    final total = cameras.length + _apps.length;
+    if (total == 0) {
       return SizedBox(
         height: AppTile.height,
         child: Center(
@@ -369,10 +373,18 @@ class _HomeScreenState extends State<HomeScreen> {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         clipBehavior: Clip.none,
-        itemCount: _apps.length,
+        itemCount: total,
         separatorBuilder: (_, _) => const SizedBox(width: 12),
         itemBuilder: (context, i) {
-          final app = _apps[i];
+          if (i < cameras.length) {
+            final cam = cameras[i];
+            return CameraTile(
+              camera: cam,
+              focusNode: i == 0 ? _firstApp : null,
+              onTap: () => _open(() => widget.camera!.open(id: cam.id)),
+            );
+          }
+          final app = _apps[i - cameras.length];
           return AppTile(
             app: app,
             focusNode: i == 0 ? _firstApp : null,
@@ -402,7 +414,7 @@ class _HomeScreenState extends State<HomeScreen> {
           label: 'Vincular teléfono',
           icon: Icons.qr_code_2,
           color: _palette.system,
-          autofocus: _apps.isEmpty,
+          autofocus: _apps.isEmpty && state.cameras.isEmpty,
           onTap: () => state.showPanel(ReceiverPanel.qr),
         ),
         // Los del fabricante: trapezoide, modo de proyección, imagen, sonido, red.
@@ -935,6 +947,101 @@ class _AppTileState extends State<AppTile> {
                 )
               else
                 const Icon(Icons.apps, size: 44, color: Colors.white),
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  focusNode: widget.focusNode,
+                  onTap: widget.onTap,
+                  onFocusChange: (f) => setState(() => _focused = f),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tile de cámara IP en la fila de apps: mismo rectángulo 16:9 que [AppTile],
+/// solo aparece cuando el proyector tiene al menos una cámara configurada.
+class CameraTile extends StatefulWidget {
+  const CameraTile({
+    super.key,
+    required this.camera,
+    required this.onTap,
+    this.focusNode,
+  });
+
+  final IpCamera camera;
+  final VoidCallback onTap;
+  final FocusNode? focusNode;
+
+  @override
+  State<CameraTile> createState() => _CameraTileState();
+}
+
+class _CameraTileState extends State<CameraTile> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = HomePalette.of(context);
+    return Semantics(
+      label: widget.camera.name,
+      button: true,
+      child: AnimatedScale(
+        scale: _focused ? 1.08 : 1,
+        duration: const Duration(milliseconds: 120),
+        child: AnimatedContainer(
+          width: AppTile.width,
+          height: AppTile.height,
+          duration: const Duration(milliseconds: 120),
+          decoration: glassDecoration(p, p.tile, focused: _focused),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: _focused ? p.focus : p.edge,
+              width: _focused ? 3 : 1.2,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      p.accent.withValues(alpha: 0.28),
+                      p.accent.withValues(alpha: 0.08),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.videocam_rounded, size: 34, color: p.accent),
+                    const SizedBox(height: 6),
+                    Text(
+                      widget.camera.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: p.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               Material(
                 type: MaterialType.transparency,
                 child: InkWell(

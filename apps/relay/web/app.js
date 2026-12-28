@@ -161,7 +161,7 @@ function toast(text, { error = false } = {}) {
 // ---------------------------------------------------------------------------
 // Sheets.
 
-const sheets = ['sheet-screens', 'sheet-help', 'sheet-feedback', 'sheet-trade', 'sheet-close-pos', 'sheet-trade-confirm', 'sheet-menu', 'sheet-add', 'sheet-paste', 'sheet-phone', 'sheet-rename', 'sheet-confirm', 'sheet-others', 'sheet-like'];
+const sheets = ['sheet-screens', 'sheet-help', 'sheet-feedback', 'sheet-trade', 'sheet-close-pos', 'sheet-trade-confirm', 'sheet-menu', 'sheet-add', 'sheet-paste', 'sheet-phone', 'sheet-rename', 'sheet-confirm', 'sheet-camera-confirm', 'sheet-others', 'sheet-like'];
 let afterPhoneName = null;
 
 function openSheet(id) {
@@ -685,7 +685,7 @@ window.addEventListener('popstate', () => {
   const v = (history.state && history.state.v) || 'tabs';
   if (v === view) return;
   // A pushed view with nothing to show (e.g. after a reload) goes to the tabs.
-  view = (v === 'tracks' && !openList) || (v === 'mask' && !mask) || !['tracks', 'mask'].includes(v) ? 'tabs' : v;
+  view = (v === 'tracks' && !openList) || (v === 'mask' && !mask) || (v === 'camera' && !camCfg) || !['tracks', 'mask', 'camera'].includes(v) ? 'tabs' : v;
   stopListening();
   render();
 });
@@ -1095,6 +1095,7 @@ function openMenu(p) {
     $('rename-input').focus();
   });
   add('Máscara de proyección', () => openMask(p));
+  add('Cámara IP', () => openCameraConfig(p));
   if (p === current() && screenLinked()) add('Desvincular Spotify del proyector', () => unlinkSpotifyFromScreen(p));
   add('Copiar código (para otro teléfono)', () => copyCode(p));
   add('Eliminar', () => {
@@ -1305,6 +1306,7 @@ function render() {
   $('view-trading').hidden = !p || pushed || tab !== 'trading';
   $('view-tracks').hidden = !(pushed && view === 'tracks');
   $('view-mask').hidden = !(pushed && view === 'mask');
+  $('view-camera').hidden = !(pushed && view === 'camera');
   $('playlists-login').hidden = spotifyLoggedIn();
   $('playlists-body').hidden = !spotifyLoggedIn();
   if (!p) {
@@ -1314,11 +1316,13 @@ function render() {
   renderHeader(p);
   renderNow(p);
   if (onVoice) renderVoice();
+  if (typeof renderCameraQuick === 'function') renderCameraQuick(p);
   if (!pushed && tab === 'playlists') renderPlaylists();
   // trading.js loads after this file.
   if (!pushed && tab === 'trading' && typeof renderTrading === 'function') renderTrading();
   if (pushed && view === 'tracks') renderTracks();
   if (pushed && view === 'mask') renderMask();
+  if (pushed && view === 'camera' && typeof renderCamera === 'function') renderCamera();
   renderMini(p);
 }
 
@@ -1331,7 +1335,7 @@ function renderMini(p) {
   const mode = p ? projectorMode() : 'free';
   const playingSomething = mode !== 'free' || !!m.title;
   const show = !!p && stateOf(p) === 'online' && playingSomething
-    && !(view === 'tabs' && tab === 'now') && view !== 'mask';
+    && !(view === 'tabs' && tab === 'now') && view !== 'mask' && view !== 'camera';
   mini.hidden = !show;
   document.body.classList.toggle('has-mini', show);
   if (!show) return;
@@ -1883,7 +1887,7 @@ if (location.hash.startsWith('#pair?')) {
   const text = location.hash;
   history.replaceState(null, '', location.pathname);
   addFromText(text);
-} else if (['#search', '#tracks', '#mask'].includes(location.hash)) {
+} else if (['#search', '#tracks', '#mask', '#camera'].includes(location.hash)) {
   history.replaceState(null, '', location.pathname);
 }
 

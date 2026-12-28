@@ -4,10 +4,11 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared/shared.dart';
 
+import 'camera.dart';
 import 'identity.dart';
 import 'relay.dart' show pwaUrl;
 
-enum ReceiverPanel { home, qr }
+enum ReceiverPanel { home, qr, camera }
 
 /// Lo que la pantalla del proyector muestra: el QR, dónde escucha, qué ha
 /// recibido y, si el teléfono lo pide, el tablero de trading.
@@ -93,6 +94,12 @@ class ReceiverState extends ChangeNotifier {
 
   void showPanel(ReceiverPanel p) {
     if (panel == p) return;
+    if (panel == ReceiverPanel.camera && p != ReceiverPanel.camera) {
+      activeCameraId = null;
+      cameraStatus = 'idle';
+      cameraError = null;
+      cameraMuted = true;
+    }
     panel = p;
     if (p == ReceiverPanel.qr) {
       _newShortCode();
@@ -205,6 +212,75 @@ class ReceiverState extends ChangeNotifier {
   void setQuotesLoading(bool loading, {DateTime? nextAt}) {
     quotesLoading = loading;
     if (nextAt != null) nextQuotesAt = nextAt;
+    notifyListeners();
+  }
+
+  // Cámaras IP RTSP (ver camera.dart).
+  List<IpCamera> cameras = [];
+  String? activeCameraId;
+  bool cameraMuted = true;
+  String cameraStatus = 'idle';
+  String? cameraError;
+
+  IpCamera? get primaryCamera => cameras.isEmpty ? null : cameras.first;
+
+  IpCamera? get activeCamera => activeCameraId == null
+      ? null
+      : cameras.where((c) => c.id == activeCameraId).firstOrNull;
+
+  bool get cameraOpen => panel == ReceiverPanel.camera && activeCamera != null;
+
+  void setCameras(List<IpCamera> list) {
+    cameras = List.unmodifiable(list);
+    if (panel == ReceiverPanel.camera && activeCamera == null) {
+      panel = ReceiverPanel.home;
+      activeCameraId = null;
+      cameraStatus = 'idle';
+      cameraError = null;
+      cameraMuted = true;
+    }
+    notifyListeners();
+  }
+
+  void openCamera(String id, {bool muted = true}) {
+    final exists = cameras.any((c) => c.id == id);
+    if (!exists) return;
+    final changingCamera = panel != ReceiverPanel.camera || activeCameraId != id;
+    activeCameraId = id;
+    cameraMuted = muted;
+    if (changingCamera) {
+      cameraStatus = 'connecting';
+      cameraError = null;
+    }
+    if (panel != ReceiverPanel.camera) {
+      _clearShortCode();
+      panel = ReceiverPanel.camera;
+    }
+    notifyListeners();
+  }
+
+  void closeCamera() {
+    if (panel != ReceiverPanel.camera && activeCameraId == null) return;
+    activeCameraId = null;
+    cameraStatus = 'idle';
+    cameraError = null;
+    cameraMuted = true;
+    if (panel == ReceiverPanel.camera) {
+      panel = ReceiverPanel.home;
+    }
+    notifyListeners();
+  }
+
+  void setCameraMuted(bool muted) {
+    if (cameraMuted == muted) return;
+    cameraMuted = muted;
+    notifyListeners();
+  }
+
+  void setCameraPlaybackStatus(String status, {String? error}) {
+    if (cameraStatus == status && cameraError == error) return;
+    cameraStatus = status;
+    cameraError = error;
     notifyListeners();
   }
 

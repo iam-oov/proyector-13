@@ -716,3 +716,43 @@ input[type=date].text-input { color-scheme: dark; min-height: 50px; }
 .row-tile.mailbox { margin-top: 18px; }
 .sheet .row-tile.mailbox { background: var(--surface2); }
 #fb-text { min-height: 120px; line-height: 1.4; }
+
+/* --- Cámara IP -------------------------------------------------------- */
+.camera-quick {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px 6px 10px;
+  background: var(--surface); border-radius: 18px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05);
+}
+.camera-quick.open {
+  background: rgba(99, 209, 143, .11);
+  box-shadow: inset 0 0 0 1px rgba(99, 209, 143, .28);
+}
+.camera-quick-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px;
+  padding: 6px 4px; border: 0; background: none; text-align: left;
+}
+.camera-quick-icon {
+  width: 40px; height: 40px; border-radius: 12px; flex: none;
+  display: grid; place-items: center;
+  background: var(--surface2); color: var(--accent);
+}
+.camera-quick.open .camera-quick-icon {
+  background: rgba(99, 209, 143, .18); color: var(--live);
+}
+.camera-quick-icon svg { width: 22px; height: 22px; }
+.camera-quick-text { flex: 1; min-width: 0; display: grid; }
+.camera-quick-text b { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.camera-quick-text small { font-size: 12px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.camera-quick-btn { width: 42px; height: 42px; background: var(--surface2); }
+.camera-quick-btn svg { width: 22px; height: 22px; }
+.camera-quick-close { min-height: 40px; padding: 0 14px; border-radius: 12px; font-size: 13px; }
+
+#view-camera > * + * { margin-top: 14px; }
+.cam-live-card { display: grid; gap: 14px; }
+.cam-live-card .two { margin-top: 0; }
+.cam-live-row { display: flex; align-items: center; gap: 12px; }
+.cam-live-meta { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.cam-live-meta b { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cam-live-meta small { font-size: 13px; color: var(--text2); }
+.cam-hint { margin: -4px 0 0; }

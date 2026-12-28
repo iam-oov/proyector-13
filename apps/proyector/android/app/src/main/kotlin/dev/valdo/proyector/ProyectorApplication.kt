@@ -13,6 +13,10 @@ class ProyectorApplication : Application() {
         super.onCreate()
         val engine = FlutterEngine(this)
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
+        engine.platformViewsController.registry.registerViewFactory(
+            "proyector/camera_view",
+            CameraViewFactory(engine.dartExecutor.binaryMessenger),
+        )
         Channels.install(applicationContext, engine)
         Connectivity.init(applicationContext)
         FlutterEngineCache.getInstance().put(ENGINE_ID, engine)

@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import 'camera.dart';
+import 'camera_screen.dart';
 import 'home_screen.dart';
 import 'identity.dart';
 import 'mask.dart';
@@ -31,6 +33,8 @@ Future<void> main() async {
   }
   final trading = TradingController(state, await TradingStore.open());
   await trading.init();
+  final camera = CameraController(state, await CameraStore.open());
+  await camera.init();
   MaskController? mask;
   try {
     mask = await MaskController.open();
@@ -65,6 +69,7 @@ Future<void> main() async {
     spotify: spotify,
     stats: stats,
     queue: queue,
+    camera: camera,
   );
   server.start().catchError((Object e) {
     state.add('No pude abrir el puerto ${state.port}: $e', error: true);
@@ -72,13 +77,14 @@ Future<void> main() async {
   // Reachable from valdoh.com/proyector too; retries on its own if the relay
   // or the internet is down, so it never blocks startup.
   RelayClient(state, server).start();
-  runApp(ProyectorApp(state: state));
+  runApp(ProyectorApp(state: state, camera: camera));
 }
 
 class ProyectorApp extends StatelessWidget {
-  const ProyectorApp({super.key, required this.state});
+  const ProyectorApp({super.key, required this.state, required this.camera});
 
   final ReceiverState state;
+  final CameraController camera;
 
   @override
   Widget build(BuildContext context) {
@@ -93,8 +99,9 @@ class ProyectorApp extends StatelessWidget {
       home: ListenableBuilder(
         listenable: state,
         builder: (context, _) => switch (state.panel) {
-          ReceiverPanel.home => HomeScreen(state: state),
+          ReceiverPanel.home => HomeScreen(state: state, camera: camera),
           ReceiverPanel.qr => StatusScreen(state: state),
+          ReceiverPanel.camera => CameraScreen(state: state, controller: camera),
         },
       ),
     );

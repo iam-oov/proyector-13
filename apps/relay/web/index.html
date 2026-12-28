@@ -67,6 +67,7 @@
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M12 10.9a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2zm7-5.9h-2.4l-1.3-1.4A2 2 0 0 0 13.8 3h-3.6a2 2 0 0 0-1.5.6L7.4 5H5a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V8a3 3 0 0 0-3-3zm-7 13a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></symbol>
   </svg>
 
   <header class="top" id="top" hidden>
@@ -119,6 +120,22 @@
         <div class="notice-row"><span class="dot"></span><p id="voice-offline-text"></p></div>
         <button class="btn primary" type="button" data-action="scan" id="voice-offline-rescan" hidden>Escanear el QR otra vez</button>
         <button class="btn soft" type="button" id="voice-offline-switch" hidden></button>
+      </div>
+
+      <!-- Quick control for the configured IP camera (hidden until configured). -->
+      <div class="camera-quick" id="camera-quick" hidden>
+        <button class="camera-quick-main" type="button" id="cam-quick-open">
+          <span class="camera-quick-icon"><svg><use href="#i-camera"/></svg></span>
+          <span class="camera-quick-text">
+            <b id="cam-quick-name">Cámara</b>
+            <small id="cam-quick-sub">Ver en el proyector</small>
+          </span>
+          <span class="live-chip on" id="cam-quick-chip" hidden>En vivo</span>
+        </button>
+        <button class="round camera-quick-btn" type="button" id="cam-quick-mute" aria-label="Activar audio" hidden>
+          <svg><use id="cam-quick-mute-icon" href="#i-vol-off"/></svg>
+        </button>
+        <button class="btn soft camera-quick-close" type="button" id="cam-quick-close" hidden>Cerrar</button>
       </div>
 
       <div class="said" id="voice-said" hidden>
@@ -295,6 +312,57 @@
       </label>
       <p class="mask-status" id="mask-status"></p>
       <button class="btn primary big" type="button" id="mask-save"><svg><use href="#i-check"/></svg>Guardar máscara</button>
+    </section>
+
+    <!-- Cámara IP (RTSP en la red local), pushed over the tabs. Driven by camera.js. -->
+    <section id="view-camera" class="view" hidden>
+      <div class="mask-head">
+        <h2>Cámara IP</h2>
+        <button class="icon-btn" type="button" id="cam-delete" aria-label="Eliminar cámara" hidden><svg><use href="#i-delete"/></svg></button>
+      </div>
+      <p class="mask-help" id="cam-help"></p>
+
+      <div class="tile cam-live-card" id="cam-live-card" hidden>
+        <div class="cam-live-row">
+          <span class="cam-live-meta">
+            <b id="cam-live-name"></b>
+            <small id="cam-live-state"></small>
+          </span>
+          <span class="live-chip" id="cam-live-chip">Cerrada</span>
+        </div>
+        <div class="two">
+          <button class="btn primary" type="button" id="cam-toggle"><svg><use href="#i-camera"/></svg><span id="cam-toggle-label">Ver en el proyector</span></button>
+          <button class="btn soft" type="button" id="cam-mute" hidden><svg><use id="cam-mute-icon" href="#i-vol-off"/></svg><span id="cam-mute-label">Audio</span></button>
+        </div>
+      </div>
+
+      <form class="trade-form" id="cam-form" autocomplete="off">
+        <label class="field">
+          <span>Nombre</span>
+          <input class="text-input" id="cam-name" type="text" maxlength="40" placeholder="Entrada">
+        </label>
+        <label class="field">
+          <span>URL RTSP</span>
+          <input class="text-input" id="cam-url" type="url" placeholder="rtsp://192.168.1.50:554/stream1" autocapitalize="off" autocorrect="off" spellcheck="false">
+        </label>
+        <p class="hint cam-hint" id="cam-url-hint">La cámara y el proyector deben estar en el mismo Wi-Fi. Si pegas una URL con usuario:clave@, los separamos solos.</p>
+        <div class="field-row">
+          <label class="field">
+            <span>Usuario</span>
+            <input class="text-input" id="cam-user" type="text" placeholder="admin" autocapitalize="off" autocorrect="off" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>Contraseña</span>
+            <input class="text-input" id="cam-pass" type="password" placeholder="Opcional" autocomplete="new-password">
+          </label>
+        </div>
+        <label class="switch-row" id="cam-clear-pass-row" hidden>
+          <span class="row-text"><b>Quitar contraseña guardada</b><small>Úsalo solo si tu cámara ya no pide contraseña</small></span>
+          <input type="checkbox" class="switch" id="cam-clear-pass">
+        </label>
+        <p class="sheet-error" id="cam-error" role="alert" hidden></p>
+        <button class="btn primary big" type="submit" id="cam-save"><svg><use href="#i-check"/></svg>Guardar cámara</button>
+      </form>
     </section>
 
   </main>
@@ -527,6 +595,16 @@
     </div>
   </div>
 
+  <div class="sheet" id="sheet-camera-confirm" role="dialog" aria-label="Eliminar cámara" hidden>
+    <div class="handle"></div>
+    <h3 class="sheet-title small" id="cam-confirm-title">¿Eliminar cámara?</h3>
+    <p id="cam-confirm-text">Se borrará la URL y credenciales guardadas en el proyector.</p>
+    <div class="row-buttons">
+      <button class="btn ghost" type="button" data-action="close">Cancelar</button>
+      <button class="btn danger" type="button" id="cam-confirm-ok">Eliminar</button>
+    </div>
+  </div>
+
   <div class="scanner" id="scanner" hidden>
     <video id="scanner-video" playsinline muted autoplay></video>
     <div class="scanner-frame" aria-hidden="true"></div>
@@ -542,5 +620,6 @@
   <script src="trading.js?v=__VERSION__"></script>
   <!-- After app.js: it wires its controls with app.js helpers on load. -->
   <script src="mask.js?v=__VERSION__"></script>
+  <script src="camera.js?v=__VERSION__"></script>
 </body>
 </html>

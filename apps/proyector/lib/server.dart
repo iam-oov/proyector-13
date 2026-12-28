@@ -8,6 +8,7 @@ import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_router/shelf_router.dart';
 
+import 'camera.dart';
 import 'mask.dart';
 import 'player.dart';
 import 'queue.dart';
@@ -27,9 +28,11 @@ class ReceiverServer {
     this.spotify,
     this.stats,
     this.queue,
+    this.camera,
   });
 
   final QueueController? queue;
+  final CameraController? camera;
 
   final ReceiverState state;
   final int port;
@@ -43,12 +46,14 @@ class ReceiverServer {
   /// GET /trading and the answer to POST /trading (see TradingController.snapshot).
   final Map<String, dynamic> Function()? tradingSnapshot;
   Timer? _addressTimer;
+  HttpServer? _httpServer;
 
   /// The full route pipeline, also used by [RelayClient] to answer requests
-  /// that arrive through valdoh.com instead of the LAN. Null until [start].
+  /// that arrive through valdoh.com instead of the LAN. Null until [start]
+  /// or [buildHandler].
   Handler? handler;
 
-  Future<void> start() async {
+  Handler buildHandler() {
     final router = Router()
       ..get('/health', _health)
       ..post('/code', _redeemCode)
@@ -62,11 +67,18 @@ class ReceiverServer {
       ..post('/queue', _auth(_queue))
       ..post('/media', _auth(_media))
       ..get('/volume', _auth(_getVolume))
-      ..post('/volume', _auth(_setVolume));
-    final handler = this.handler = const Pipeline()
+      ..post('/volume', _auth(_setVolume))
+      ..get('/cameras', _auth(_getCameras))
+      ..post('/cameras', _auth(_saveCameras))
+      ..post('/camera', _auth(_controlCamera));
+    return handler = const Pipeline()
         .addMiddleware(_cors())
         .addHandler(router.call);
-    await shelf_io.serve(handler, InternetAddress.anyIPv4, port);
+  }
+
+  Future<void> start() async {
+    final handler = buildHandler();
+    _httpServer = await shelf_io.serve(handler, InternetAddress.anyIPv4, port);
     state.listening(await _lanAddress() ?? '0.0.0.0', port);
     debugPrint('pairing: ${state.pairingUri}');
     _addressTimer = Timer.periodic(
@@ -75,7 +87,11 @@ class ReceiverServer {
     );
   }
 
-  void stop() => _addressTimer?.cancel();
+  void stop() {
+    _addressTimer?.cancel();
+    _httpServer?.close(force: true);
+    _httpServer = null;
+  }
 
   /// La IP puede cambiar (DHCP); si cambia, el QR se regenera.
   Future<void> _refreshAddress() async {
@@ -132,6 +148,13 @@ class ReceiverServer {
       'title': queue?.mediaTitle,
       'playing': queue?.mediaPlaying ?? false,
     },
+    'camera': camera?.healthSummary() ??
+        {
+          'configured': false,
+          'open': false,
+          'muted': true,
+          'status': 'idle',
+        },
   });
 
   /// Video de YouTube: `{"action": "play"|"pause"|"stop"}` o
@@ -430,6 +453,82 @@ class ReceiverServer {
       return _json({'ok': true});
     } catch (e) {
       state.add('✕  $label: $e', error: true);
+      return _json({'ok': false, 'error': '$e'}, 500);
+    }
+  }
+
+  /// Configuración y estado de cámaras IP (sin devolver contraseñas).
+  Response _getCameras(Request _) {
+    final c = camera;
+    if (c == null) {
+      return _json({'ok': false, 'error': 'Cámara no disponible'}, 500);
+    }
+    return _json({'ok': true, ...c.publicSnapshot()});
+  }
+
+  /// Guarda o elimina una cámara IP:
+  /// - `{"name": "Entrada", "url": "rtsp://...", "user": "...", "password": "...", "clearPassword": false}`
+  /// - `{"delete": true, "id": "cam-1"}`
+  Future<Response> _saveCameras(Request request) async {
+    final c = camera;
+    if (c == null) {
+      return _json({'ok': false, 'error': 'Cámara no disponible'}, 500);
+    }
+    final Map<String, dynamic> body;
+    try {
+      body = jsonDecode(await request.readAsString()) as Map<String, dynamic>;
+    } catch (_) {
+      return _json({'ok': false, 'error': 'body JSON inválido'}, 400);
+    }
+    try {
+      if (body['delete'] == true) {
+        await c.deleteCamera(body['id']?.toString());
+      } else {
+        await c.saveCamera(
+          id: body['id']?.toString(),
+          name: body['name']?.toString() ?? '',
+          url: body['url']?.toString() ?? '',
+          user: body['user']?.toString() ?? '',
+          password: body['password']?.toString(),
+          clearPassword: body['clearPassword'] == true,
+        );
+      }
+      return _json({'ok': true, ...c.publicSnapshot()});
+    } on FormatException catch (e) {
+      return _json({'ok': false, 'error': e.message}, 400);
+    } catch (e) {
+      return _json({'ok': false, 'error': '$e'}, 500);
+    }
+  }
+
+  /// Controla la vista de cámara en el proyector:
+  /// `{"open": true|false, "muted": true|false, "id": "cam-1"}`.
+  Future<Response> _controlCamera(Request request) async {
+    final c = camera;
+    if (c == null) {
+      return _json({'ok': false, 'error': 'Cámara no disponible'}, 500);
+    }
+    final Map<String, dynamic> body;
+    try {
+      body = jsonDecode(await request.readAsString()) as Map<String, dynamic>;
+    } catch (_) {
+      return _json({'ok': false, 'error': 'body JSON inválido'}, 400);
+    }
+    try {
+      if (body['open'] == true) {
+        await c.open(
+          id: body['id']?.toString(),
+          muted: body['muted'] is bool ? body['muted'] as bool : null,
+        );
+      } else if (body['open'] == false) {
+        c.close();
+      } else if (body['muted'] is bool) {
+        c.setMuted(body['muted'] as bool);
+      }
+      return _json({'ok': true, ...c.publicSnapshot()});
+    } on StateError catch (e) {
+      return _json({'ok': false, 'error': e.message}, 409);
+    } catch (e) {
       return _json({'ok': false, 'error': '$e'}, 500);
     }
   }
