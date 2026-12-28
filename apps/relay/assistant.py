@@ -8,9 +8,12 @@ Bearer token, exactly like the PWA's buttons do. Prompts and replies are
 Spanish (they are shown to the user).
 """
 
+import ipaddress
 import json
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit, urlunsplit
 
 from anthropic import AsyncAnthropic
 
@@ -53,6 +56,18 @@ proyector, luego lo que se pone, al final el volumen). Acciones:
   el minuto 20"), con la cantidad o el momento en segundos en seconds.
 - switch_screen: quiere usar otro proyector; en screen va el nombre tal como aparece en la
   lista. Si en la misma frase pide algo para ese proyector, switch_screen va primero.
+- camera: controlar la cámara IP configurada en el proyector (puede llamarla "la cámara" o por
+  su nombre si aparece en el estado, p. ej. "Entrada"). En camera_action:
+  - open: abrir o mostrar la cámara ("pon la cámara", "abre la cámara de la entrada", "muestra Entrada").
+  - close: cerrar o quitar la cámara ("cierra la cámara", "quita la cámara").
+  - unmute / mute: activar o silenciar el audio de la cámara ("ponle audio a la cámara",
+    "escucha la cámara", "silencia la cámara"). Si pide verla con sonido ("pon la cámara con audio"),
+    devuelve dos acciones: open y luego unmute.
+  - set_ip: cambiar la dirección IP de la cámara configurada ("cambia la IP de la cámara a
+    192.168.1.55", "la cámara ahora está en la 55"). En camera_ip pon la IPv4 con
+    puntos ("192.168.1.55") si dio los cuatro números (aunque diga "punto" o espacios), o solo
+    el último número ("55") si solo dijo la terminación. Si pide cambiar la IP y verla, pon
+    set_ip primero y luego open.
 - unknown: no se entiende o no se puede hacer desde aquí (una sola acción unknown). Desde aquí
   todavía no se puede apagar ni prender, poner temporizadores, abrir Netflix u otras apps ni
   cambiar el brillo: para eso usa unknown y dilo en reply.
@@ -83,11 +98,13 @@ CONTROLS = [
     "seek_forward", "seek_back", "seek_to", "none",
 ]
 
+CAMERA_ACTIONS = ["open", "close", "mute", "unmute", "set_ip", "none"]
+
 ACTION_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "action": {"type": "string", "enum": ["play", "control", "switch_screen", "unknown"]},
+        "action": {"type": "string", "enum": ["play", "control", "switch_screen", "camera", "unknown"]},
         "search_query": {"type": "string"},
         "prefer": {"type": "string", "enum": ["long_mix", "single_video", "latest_from_channel", "none"]},
         "control": {"type": "string", "enum": CONTROLS},
@@ -95,8 +112,13 @@ ACTION_SCHEMA = {
         "start_seconds": {"type": "integer"},
         "seconds": {"type": "integer"},
         "screen": {"type": "string"},
+        "camera_action": {"type": "string", "enum": CAMERA_ACTIONS},
+        "camera_ip": {"type": "string"},
     },
-    "required": ["action", "search_query", "prefer", "control", "volume", "start_seconds", "seconds", "screen"],
+    "required": [
+        "action", "search_query", "prefer", "control", "volume", "start_seconds", "seconds",
+        "screen", "camera_action", "camera_ip",
+    ],
 }
 
 INTENT_SCHEMA = {
@@ -178,7 +200,17 @@ def context_text(projectors: list[dict], target: Target, online: set[str]) -> st
         "\nVolumen: en silencio" if v.get("muted") else f"\nVolumen: {v.get('level')} de {v.get('max')}"
     )
     q = f"\nCola: {queue['info']}" if queue.get("active") and queue.get("info") else ""
-    return "Proyectores:\n" + "\n".join(rows) + f"\n{playing}{vol}{q}"
+    cam = target.health.get("camera") or {}
+    if cam.get("configured"):
+        cam_name = cam.get("name") or "Cámara"
+        if cam.get("open"):
+            cam_state = "abierta, silenciada" if cam.get("muted", True) else "abierta, con audio"
+        else:
+            cam_state = "cerrada"
+        cam_line = f"\nCámara IP: {cam_name} ({cam_state})"
+    else:
+        cam_line = "\nCámara IP: ninguna configurada"
+    return "Proyectores:\n" + "\n".join(rows) + f"\n{playing}{vol}{q}{cam_line}"
 
 
 async def run(
@@ -247,10 +279,99 @@ async def _action(said, a, state, projectors, connect, ask, search) -> str | Non
         return f"Ahora en {match['name']}"
     if kind == "play":
         return await _play(said, a, state, ask, search)
+    if kind == "camera":
+        return await _camera(a, t)
     if kind == "control":
         state["step"] = await _control(a, t)
         return None
     return None
+
+
+def _replace_camera_ip(current_url: str, raw_ip: str) -> tuple[str, str]:
+    """Replaces the IPv4 host inside an RTSP URL while keeping scheme, port,
+    path and query intact. Accepts a full IPv4 ("192.168.68.115", even with
+    spoken "punto"/spaces) or just the last octet ("115") when the current
+    host is already an IPv4."""
+    cleaned = re.sub(r"\s*(?:punto|,)\s*", ".", str(raw_ip or "").strip().lower())
+    cleaned = re.sub(r"\s+", ".", cleaned)
+    cleaned = re.sub(r"\.+", ".", cleaned).strip(".")
+    parts = urlsplit(current_url)
+    cur_host = parts.hostname or ""
+
+    new_ip = ""
+    if re.fullmatch(r"\d{1,3}", cleaned):
+        octet = int(cleaned)
+        if not 1 <= octet <= 254:
+            raise Fail(f'El número "{cleaned}" no es válido para una IP')
+        try:
+            cur_v4 = ipaddress.IPv4Address(cur_host)
+        except ValueError:
+            raise Fail("Necesito la IP completa (por ejemplo 192.168.68.115)") from None
+        prefix = ".".join(str(cur_v4).split(".")[:3])
+        new_ip = f"{prefix}.{octet}"
+    else:
+        try:
+            new_ip = str(ipaddress.IPv4Address(cleaned))
+        except ValueError:
+            raise Fail(
+                "No entendí la IP nueva. Di los cuatro números o el último (por ejemplo 192.168.68.115)"
+            ) from None
+
+    netloc = f"{new_ip}:{parts.port}" if parts.port else new_ip
+    new_url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    return new_url, new_ip
+
+
+async def _camera(a: dict, t: Target) -> str | None:
+    """Runs one IP camera action on [t]: open, close, mute, unmute, or set_ip."""
+    action = a.get("camera_action")
+    cam_health = t.health.get("camera") or {}
+    cam_name = str(cam_health.get("name") or "la cámara")
+
+    if action == "set_ip":
+        status, cur = await t.call("GET", "/cameras", None)
+        if status != 200 or not cur.get("ok"):
+            raise Fail(cur.get("error") or f"No pude leer la cámara de {t.name}")
+        cameras = cur.get("cameras") or []
+        if not cameras:
+            raise Fail(f"No hay ninguna cámara configurada en {t.name}")
+        cam = cameras[0]
+        cam_name = str(cam.get("name") or cam_name)
+        new_url, new_ip = _replace_camera_ip(str(cam.get("url") or ""), str(a.get("camera_ip") or ""))
+        # Omit password so the projector keeps the saved credential untouched.
+        status, res = await t.call("POST", "/cameras", {
+            "id": cam.get("id") or "cam-1",
+            "name": cam_name,
+            "url": new_url,
+            "user": str(cam.get("user") or ""),
+        })
+        if status != 200 or not res.get("ok"):
+            raise Fail(res.get("error") or f"No pude cambiar la IP en {t.name}")
+        return f"IP de {cam_name} → {new_ip}"
+
+    if action == "open":
+        req_body: dict = {"open": True}
+    elif action == "close":
+        req_body = {"open": False}
+    elif action in ("mute", "unmute"):
+        req_body = {"muted": action == "mute"}
+    else:
+        return None
+
+    status, res = await t.call("POST", "/camera", req_body)
+    if status == 409:
+        raise Fail(f"No hay ninguna cámara configurada en {t.name}")
+    if status != 200 or not res.get("ok"):
+        raise Fail(res.get("error") or f"{t.name} no pudo controlar la cámara")
+
+    cams = res.get("cameras") or []
+    if cams and cams[0].get("name"):
+        cam_name = str(cams[0]["name"])
+    if action == "open":
+        return f"Abro la cámara {cam_name}"
+    if action == "close":
+        return f"Cierro la cámara {cam_name}"
+    return "Cámara silenciada" if action == "mute" else f"Audio de {cam_name} activado"
 
 
 async def _play(said, a, state, ask, search) -> str:

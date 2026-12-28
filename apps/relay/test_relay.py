@@ -245,7 +245,8 @@ def fake_asker(*answers):
 
 def act(action, **kw):
     base = {"action": action, "search_query": "", "prefer": "none", "control": "none",
-            "volume": 0, "start_seconds": 0, "seconds": 0, "screen": ""}
+            "volume": 0, "start_seconds": 0, "seconds": 0, "screen": "",
+            "camera_action": "none", "camera_ip": ""}
     return {**base, **kw}
 
 
@@ -407,6 +408,125 @@ async def test_assistant_uses_the_search_cache(aiohttp_client, tmp_path):
     task.cancel()
     assert res.status == 200, await res.text()
     assert calls == ["Cumbias mix"]  # the assistant did not ask YouTube again
+
+
+async def test_assistant_camera_open_unmute_and_close(aiohttp_client, tmp_path):
+    cam_routes = {
+        **ROUTES,
+        ("GET", "/health"): (200, {
+            "ok": True,
+            "media": {"title": None, "playing": False},
+            "queue": {},
+            "camera": {"configured": True, "open": False, "id": "cam-1", "name": "Entrada", "muted": True},
+        }),
+        ("POST", "/camera"): (200, {
+            "ok": True,
+            "cameras": [{"id": "cam-1", "name": "Entrada"}],
+            "open": True,
+            "muted": False,
+        }),
+    }
+    ask, asked = fake_asker(
+        {"actions": [act("camera", camera_action="open"), act("camera", camera_action="unmute")],
+         "reply": "Abro la cámara de Entrada con audio"},
+        {"actions": [act("camera", camera_action="close")],
+         "reply": "Cierro la cámara"},
+    )
+    client, ws = await assistant_client(aiohttp_client, tmp_path, ask)
+    seen = []
+    task = projector_answers(ws, cam_routes, seen)
+
+    res = await client.post("/proyector/api/assistant", json=said("pon la cámara de Entrada con audio"))
+    data = await res.json()
+    assert res.status == 200, data
+    assert "Cámara IP: Entrada (cerrada)" in asked[0]
+    assert data["steps"] == [
+        {"text": "Abro la cámara Entrada", "ok": True},
+        {"text": "Audio de Entrada activado", "ok": True},
+    ]
+
+    res2 = await client.post("/proyector/api/assistant", json=said("cierra la cámara"))
+    task.cancel()
+    data2 = await res2.json()
+    assert res2.status == 200, data2
+    assert data2["reply"] == "Cierro la cámara Entrada"
+
+    posts = [(k, b) for k, b, _ in seen if k == ("POST", "/camera")]
+    assert posts == [
+        (("POST", "/camera"), {"open": True}),
+        (("POST", "/camera"), {"muted": False}),
+        (("POST", "/camera"), {"open": False}),
+    ]
+
+
+async def test_assistant_camera_set_ip_full_and_last_octet(aiohttp_client, tmp_path):
+    cam_routes = {
+        **ROUTES,
+        ("GET", "/health"): (200, {
+            "ok": True,
+            "media": {"title": None, "playing": False},
+            "queue": {},
+            "camera": {"configured": True, "open": False, "id": "cam-1", "name": "Entrada", "muted": True},
+        }),
+        ("GET", "/cameras"): (200, {
+            "ok": True,
+            "cameras": [{
+                "id": "cam-1",
+                "name": "Entrada",
+                "url": "rtsp://192.168.1.50:554/cam/realmonitor?channel=1&subtype=1",
+                "user": "admin",
+                "hasPassword": True,
+            }],
+        }),
+        ("POST", "/cameras"): (200, {"ok": True, "cameras": [{"id": "cam-1", "name": "Entrada"}]}),
+        ("POST", "/camera"): (200, {"ok": True, "cameras": [{"id": "cam-1", "name": "Entrada"}], "open": True}),
+    }
+    ask, _ = fake_asker(
+        {"actions": [act("camera", camera_action="set_ip", camera_ip="55"), act("camera", camera_action="open")],
+         "reply": "Cambio la IP de Entrada a 55 y la abro"},
+        {"actions": [act("camera", camera_action="set_ip", camera_ip="192 punto 168 punto 2 punto 42")],
+         "reply": "Cambio la IP de Entrada"},
+        {"actions": [act("camera", camera_action="set_ip", camera_ip="999")],
+         "reply": "Cambio la IP"},
+    )
+    client, ws = await assistant_client(aiohttp_client, tmp_path, ask)
+    seen = []
+    task = projector_answers(ws, cam_routes, seen)
+
+    r1 = await client.post("/proyector/api/assistant", json=said("cambia la ip de Entrada a 55 y ábrela"))
+    d1 = await r1.json()
+    assert r1.status == 200, d1
+    assert d1["steps"] == [
+        {"text": "IP de Entrada → 192.168.1.55", "ok": True},
+        {"text": "Abro la cámara Entrada", "ok": True},
+    ]
+
+    r2 = await client.post("/proyector/api/assistant", json=said("cambia la ip a 192 punto 168 punto 2 punto 42"))
+    d2 = await r2.json()
+    assert r2.status == 200, d2
+    assert d2["reply"] == "IP de Entrada → 192.168.2.42"
+
+    r3 = await client.post("/proyector/api/assistant", json=said("cambia la ip a 999"))
+    task.cancel()
+    assert r3.status == 422
+
+    saved = [b for k, b, _ in seen if k == ("POST", "/cameras")]
+    assert saved == [
+        {
+            "id": "cam-1",
+            "name": "Entrada",
+            "url": "rtsp://192.168.1.55:554/cam/realmonitor?channel=1&subtype=1",
+            "user": "admin",
+        },
+        {
+            "id": "cam-1",
+            "name": "Entrada",
+            "url": "rtsp://192.168.2.42:554/cam/realmonitor?channel=1&subtype=1",
+            "user": "admin",
+        },
+    ]
+    # Password is never sent or overwritten when changing IP.
+    assert all("password" not in body for body in saved)
 
 
 # --- Buzón -------------------------------------------------------------------

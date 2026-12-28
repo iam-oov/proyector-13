@@ -1025,15 +1025,41 @@ $('standalone-copy').addEventListener('click', async () => {
 });
 
 /// The examples under the microphone; "Cambia a …" only with more than one
-/// screen, so it names a real one.
+/// screen, so it names a real one. Camera example only when configured.
 function sayExamples(p) {
   const other = store.projectors.find((x) => x.id !== p.id);
+  const cam = health && health.camera;
   const list = ['Pon cumbias para limpiar', 'Súbele 3', 'Pausa', 'Adelántalo 5 minutos'];
+  if (cam && cam.configured) {
+    const label = cam.name ? `de ${cam.name}` : '';
+    list.push(cam.open ? 'Cierra la cámara' : `Pon la cámara${label ? ` ${label}` : ''}`);
+  }
   if (other) list.push(`Cambia a ${other.name}`);
   return list;
 }
 
 function openHelp() {
+  const cam = health && health.camera;
+  const camBox = $('help-camera-chips');
+  camBox.replaceChildren();
+  if (cam && cam.configured) {
+    const cname = cam.name || 'la cámara';
+    const label = cam.name ? `la cámara de ${cam.name}` : 'la cámara';
+    for (const say of [
+      `Pon ${label}`,
+      `Pon ${label} con audio`,
+      'Cierra la cámara',
+      `Cambia la IP de ${cname} a 110`,
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.say = say;
+      b.textContent = `"${say}"`;
+      camBox.append(b);
+    }
+  }
+  $('help-camera').hidden = !(cam && cam.configured);
+
   const others = store.projectors.filter((x) => x !== current());
   const box = $('help-screens-chips');
   box.replaceChildren();
